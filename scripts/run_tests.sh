@@ -8,6 +8,7 @@ trap '/usr/bin/ruby -e '\''require "fileutils"; FileUtils.remove_entry_secure(AR
 swiftc -warnings-as-errors \
   -module-cache-path "$TEST_BUILD_DIR/module-cache" \
   "$DIR/Sources/Core/Models.swift" \
+  "$DIR/Sources/Core/PasteboardFilter.swift" \
   "$DIR/Sources/Media/HashHelper.swift" \
   "$DIR/Sources/Storage/KeychainHelper.swift" \
   "$DIR/Sources/Storage/Preferences.swift" \

@@ -43,6 +43,29 @@ struct ProtocolTests {
             exit(1)
         }
 
+        // 4. Test PasteboardFilter file reference filtering
+        expect(
+            PasteboardFilter.containsFileReference(typeIdentifiers: ["public.file-url", "public.utf8-plain-text"]),
+            "PasteboardFilter should detect public.file-url"
+        )
+        expect(
+            PasteboardFilter.containsFileReference(typeIdentifiers: ["NSFilenamesPboardType", "public.tiff"]),
+            "PasteboardFilter should detect NSFilenamesPboardType"
+        )
+        expect(
+            !PasteboardFilter.containsFileReference(typeIdentifiers: ["public.utf8-plain-text"]),
+            "PasteboardFilter should allow plain text"
+        )
+        expect(
+            !PasteboardFilter.containsFileReference(typeIdentifiers: ["public.png", "public.tiff"]),
+            "PasteboardFilter should allow images"
+        )
+        expect(
+            !PasteboardFilter.containsFileReference(typeIdentifiers: nil),
+            "PasteboardFilter should return false for nil"
+        )
+        print("✓ PasteboardFilter file-reference filtering tests passed")
+
         // Live checks are opt-in so the default test suite never reads user
         // credentials or contacts/mutates a real SyncClipboard installation.
         guard ProcessInfo.processInfo.environment["SYNC_CLIPBOARD_LIVE_TEST"] == "1" else {

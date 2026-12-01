@@ -18,6 +18,7 @@ echo "[1/4] Compiling Swift source files for $ARCH-apple-macos13.0..."
 swiftc -O \
   -target "${ARCH}-apple-macos13.0" \
   "$DIR/Sources/Core/Models.swift" \
+  "$DIR/Sources/Core/PasteboardFilter.swift" \
   "$DIR/Sources/Media/HashHelper.swift" \
   "$DIR/Sources/Media/ImageProcessor.swift" \
   "$DIR/Sources/Storage/AppLogger.swift" \

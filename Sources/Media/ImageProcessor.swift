@@ -179,4 +179,43 @@ public enum ImageProcessor {
         let (decodedBytes, byteOverflow) = pixels.multipliedReportingOverflow(by: 4)
         return !pixelOverflow && !byteOverflow && decodedBytes > 0 && decodedBytes <= maxDecodedImageBytes
     }
+
+    /// Computes a lightweight pixel-content fingerprint (`<width>x<height>:<sha256>`)
+    /// so visually identical images re-encoded by third-party tools (e.g. Logi Flow) can be deduplicated.
+    public static func imageFingerprint(fileURL: URL) -> String? {
+        return autoreleasepool {
+            guard let imageSource = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
+                  isWithinDecodedMemoryLimit(imageSource),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? NSNumber,
+                  let height = properties[kCGImagePropertyPixelHeight] as? NSNumber,
+                  let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil) else {
+                return nil
+            }
+
+            let sampleSide = 64
+            let bytesPerRow = sampleSide * 4
+            let byteCount = sampleSide * bytesPerRow
+            var rgbaBytes = [UInt8](repeating: 0, count: byteCount)
+
+            guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB() as CGColorSpace?,
+                  let context = CGContext(
+                      data: &rgbaBytes,
+                      width: sampleSide,
+                      height: sampleSide,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: colorSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else {
+                return nil
+            }
+
+            context.interpolationQuality = .low
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: sampleSide, height: sampleSide))
+
+            let hash = HashHelper.sha256(data: Data(rgbaBytes))
+            return "\(width.intValue)x\(height.intValue):\(hash)"
+        }
+    }
 }

@@ -14,9 +14,11 @@ public final class SyncCoordinator: @unchecked Sendable {
     private var lastAppliedRemoteHash: String?
     private var recentRemoteTokens = [String: Date]() // Hash -> Expire Date
     private var recentRemoteContentTokens = [String: Date]() // TransferDataHash -> Expire Date
+    private var recentRemoteImageFingerprints = [String: Date]() // Fingerprint -> Expire Date
     private var pendingRemoteHashes = Set<String>()
     private var uploadingHashes = Set<String>()
     private let tokenTTL: TimeInterval = 10.0 // 10 seconds suppression TTL
+    private let imageFingerprintTTL: TimeInterval = 120.0 // 2 minutes suppression for re-encoded echoes (e.g. Logi Flow)
 
     private let syncQueue = DispatchQueue(label: "xyz.jericx.syncclipboard.syncQueue", qos: .userInitiated)
     private var uploadTail: Task<Void, Never>?
@@ -104,6 +106,12 @@ public final class SyncCoordinator: @unchecked Sendable {
     public func handleLocalPasteboardChange(pasteboard: NSPasteboard) {
         guard Preferences.shared.isSyncEnabled else { return }
 
+        let typeIdentifiers = pasteboard.types?.map(\.rawValue)
+        if PasteboardFilter.containsFileReference(typeIdentifiers: typeIdentifiers) {
+            AppLogger.info("Ignoring local file pasteboard change (file sync disabled).")
+            return
+        }
+
         // Snapshot AppKit pasteboard values on the calling (main) thread, then
         // perform hashing and image conversion on the serial worker queue.
         let pngData = pasteboard.data(forType: .png)
@@ -180,9 +188,11 @@ public final class SyncCoordinator: @unchecked Sendable {
         let hash = img.profileHash
         lastObservedLocalHash = hash
 
+        let localFingerprint = ImageProcessor.imageFingerprint(fileURL: img.url)
         if HashHelper.areEqual(hash, lastAppliedRemoteHash) ||
             isTokenSuppressed(hash) ||
-            isContentTokenSuppressed(img.contentHash) {
+            isContentTokenSuppressed(img.contentHash) ||
+            isImageFingerprintSuppressed(localFingerprint) {
             AppLogger.info("Local image change matches last applied remote hash, suppressing echo.")
             try? FileManager.default.removeItem(at: img.url)
             return
@@ -308,6 +318,8 @@ public final class SyncCoordinator: @unchecked Sendable {
                             )
                         }
 
+                        let imageFingerprint = ImageProcessor.imageFingerprint(fileURL: tempURL)
+
                         let success = await MainActor.run { () -> Bool in
                             let pasteboard = NSPasteboard.general
                             let success = ImageProcessor.writeImageToPasteboard(fileURL: tempURL, pasteboard: pasteboard)
@@ -320,7 +332,11 @@ public final class SyncCoordinator: @unchecked Sendable {
 
                         self.syncQueue.async {
                             if success {
-                                self.finishRemoteApply(profileHash: profile.hash, contentHash: actualContentHash)
+                                self.finishRemoteApply(
+                                    profileHash: profile.hash,
+                                    contentHash: actualContentHash,
+                                    imageFingerprint: imageFingerprint
+                                )
                             } else {
                                 self.pendingRemoteHashes.remove(normalizedHash)
                                 AppLogger.error("Failed to write remote image to the local pasteboard.")
@@ -356,12 +372,21 @@ public final class SyncCoordinator: @unchecked Sendable {
         let now = Date()
         recentRemoteTokens = recentRemoteTokens.filter { $0.value > now }
         recentRemoteContentTokens = recentRemoteContentTokens.filter { $0.value > now }
+        recentRemoteImageFingerprints = recentRemoteImageFingerprints.filter { $0.value > now }
     }
 
     private func isContentTokenSuppressed(_ contentHash: String) -> Bool {
         let key = contentHash.uppercased()
         if let expire = recentRemoteContentTokens[key], expire > Date() {
             recentRemoteContentTokens.removeValue(forKey: key)
+            return true
+        }
+        return false
+    }
+
+    private func isImageFingerprintSuppressed(_ fingerprint: String?) -> Bool {
+        guard let fingerprint = fingerprint, !fingerprint.isEmpty else { return false }
+        if let expire = recentRemoteImageFingerprints[fingerprint], expire > Date() {
             return true
         }
         return false
@@ -390,7 +415,7 @@ public final class SyncCoordinator: @unchecked Sendable {
     }
 
     /// Called only from syncQueue after the pasteboard write succeeds.
-    private func finishRemoteApply(profileHash: String, contentHash: String?) {
+    private func finishRemoteApply(profileHash: String, contentHash: String?, imageFingerprint: String? = nil) {
         let normalizedHash = profileHash.uppercased()
         pendingRemoteHashes.remove(normalizedHash)
         lastAppliedRemoteHash = profileHash
@@ -398,6 +423,9 @@ public final class SyncCoordinator: @unchecked Sendable {
         recentRemoteTokens[normalizedHash] = Date().addingTimeInterval(tokenTTL)
         if let contentHash = contentHash, !contentHash.isEmpty {
             recentRemoteContentTokens[contentHash.uppercased()] = Date().addingTimeInterval(tokenTTL)
+        }
+        if let imageFingerprint = imageFingerprint, !imageFingerprint.isEmpty {
+            recentRemoteImageFingerprints[imageFingerprint] = Date().addingTimeInterval(imageFingerprintTTL)
         }
     }
 
