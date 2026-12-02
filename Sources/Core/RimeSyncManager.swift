@@ -163,7 +163,12 @@ public final class RimeSyncManager: @unchecked Sendable {
                 rootItems = []
             }
 
-            let deviceDirs = rootItems.filter { $0.isDirectory && $0.name != selfId }
+            let deviceDirs = rootItems.filter {
+                $0.isDirectory &&
+                    $0.name != selfId &&
+                    !$0.name.hasPrefix("_") &&
+                    !$0.name.hasPrefix(".")
+            }
             for deviceDir in deviceDirs {
                 let deviceFiles = (try? await client.propfind(path: deviceDir.name)) ?? []
                 let userDbFiles = deviceFiles.filter { !$0.isDirectory && $0.name.hasSuffix(".userdb.txt") }
@@ -292,14 +297,19 @@ public final class RimeSyncManager: @unchecked Sendable {
 
             prefs.rimeRemoteCache = remoteCache
             prefs.rimeUploadedHashes = uploadedHashes
+
+            // Step 4: Pull & deploy static dictionaries if a newer manifest exists under _dicts/
+            let dictUpdated = try await syncStaticDictionariesIfAvailable(client: client, rimeDir: rimeDir)
+
             prefs.rimeLastSyncTimestamp = Date().timeIntervalSince1970
 
+            let dictTag = dictUpdated ? " · 词库已更新" : ""
             let summary: String
             if !blockedWarnings.isEmpty {
-                summary = "部分拦截: ↓\(downloadedCount) ↑\(uploadedCount) (\(blockedWarnings.first ?? ""))"
+                summary = "部分拦截: ↓\(downloadedCount) ↑\(uploadedCount) (\(blockedWarnings.first ?? ""))\(dictTag)"
             } else {
                 let timeText = Self.shortTimeString(Date())
-                summary = "上次 \(timeText) (↓\(downloadedCount) ↑\(uploadedCount) 跳过\(skippedCount))"
+                summary = "上次 \(timeText) (↓\(downloadedCount) ↑\(uploadedCount) 跳过\(skippedCount))\(dictTag)"
             }
             prefs.rimeLastSyncSummary = summary
             notifyStatus(summary, syncing: false)
@@ -312,18 +322,116 @@ public final class RimeSyncManager: @unchecked Sendable {
         }
     }
 
-    private func runNativeSquirrelSyncAndWait(selfSyncDir: URL) async throws {
-        guard FileManager.default.isExecutableFile(atPath: Self.squirrelExecutablePath) else {
-            AppLogger.warning("Squirrel executable not found at \(Self.squirrelExecutablePath); skipping native Rime sync step.")
-            return
+    private func syncStaticDictionariesIfAvailable(client: WebDAVClient, rimeDir: URL) async throws -> Bool {
+        let manifestData: Data
+        do {
+            manifestData = try await client.downloadData(path: "_dicts/manifest.json")
+        } catch WebDAVError.notFound {
+            return false
+        }
+        guard !manifestData.isEmpty else { return false }
+
+        let manifest = try JSONDecoder().decode(RimeDictManifest.self, from: manifestData)
+        guard !manifest.version.isEmpty, !manifest.sha256.isEmpty else {
+            AppLogger.warning("Ignoring invalid static dict manifest")
+            return false
+        }
+        if Preferences.shared.rimeAppliedDictVersion == manifest.version {
+            return false
         }
 
-        let beforeSnapshot = snapshotUserDbs(in: selfSyncDir)
+        let rawFileName = (manifest.fileName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidateName = URL(fileURLWithPath: rawFileName).lastPathComponent
+        let safeFileName = (!candidateName.isEmpty && candidateName != "." && candidateName != ".." && candidateName != "/")
+            ? candidateName
+            : "rime-dicts.zip"
 
+        let workDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rime_dicts_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: workDir) }
+
+        let tempZip = workDir.appendingPathComponent("rime-dicts.zip")
+        try await client.download(path: "_dicts/\(safeFileName)", to: tempZip)
+
+        let actualHash = try HashHelper.sha256(fileURL: tempZip)
+        guard HashHelper.areEqual(actualHash, manifest.sha256) else {
+            throw NSError(
+                domain: "RimeSyncManager",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Static dict SHA-256 mismatch (expected \(manifest.sha256), got \(actualHash))"]
+            )
+        }
+
+        let stagingDir = workDir.appendingPathComponent("stage", isDirectory: true)
+        try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        try await runProcess(executablePath: "/usr/bin/unzip", arguments: ["-qq", "-o", tempZip.path, "-d", stagingDir.path])
+
+        let extractedCount = try copySafeStaticFiles(from: stagingDir, to: rimeDir)
+        AppLogger.info("Updated macOS Rime static dictionaries to \(manifest.version) (\(extractedCount) files)")
+
+        if FileManager.default.isExecutableFile(atPath: Self.squirrelExecutablePath) {
+            try await runProcess(executablePath: Self.squirrelExecutablePath, arguments: ["--reload"])
+        } else {
+            AppLogger.warning("Squirrel executable not found at \(Self.squirrelExecutablePath); skipping --reload")
+        }
+
+        Preferences.shared.rimeAppliedDictVersion = manifest.version
+        return true
+    }
+
+    private func copySafeStaticFiles(from stagingDir: URL, to rimeDir: URL) throws -> Int {
+        let fm = FileManager.default
+        let baseStagePath = stagingDir.standardizedFileURL.path
+        let baseRimePath = rimeDir.standardizedFileURL.path
+        guard let enumerator = fm.enumerator(
+            at: stagingDir,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            options: []
+        ) else {
+            return 0
+        }
+
+        var count = 0
+        for case let fileURL as URL in enumerator {
+            let vals = try fileURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            if vals.isSymbolicLink == true || vals.isRegularFile != true {
+                continue
+            }
+
+            let fullPath = fileURL.standardizedFileURL.path
+            guard fullPath.hasPrefix(baseStagePath + "/") else { continue }
+            let relPath = String(fullPath.dropFirst(baseStagePath.count + 1))
+
+            guard RimeStaticDictSafety.isSafeArchiveEntryPath(relPath),
+                  !RimeStaticDictSafety.isProtectedPath(relPath) else {
+                continue
+            }
+
+            let destURL = rimeDir.appendingPathComponent(relPath).standardizedFileURL
+            guard destURL.path.hasPrefix(baseRimePath + "/") else {
+                throw NSError(
+                    domain: "RimeSyncManager",
+                    code: 3,
+                    userInfo: [NSLocalizedDescriptionKey: "Blocked unsafe static dict path: \(relPath)"]
+                )
+            }
+
+            try fm.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: destURL.path) {
+                try fm.removeItem(at: destURL)
+            }
+            try fm.copyItem(at: fileURL, to: destURL)
+            count += 1
+        }
+        return count
+    }
+
+    private func runProcess(executablePath: String, arguments: [String]) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: Self.squirrelExecutablePath)
-            process.arguments = ["--sync"]
+            process.executableURL = URL(fileURLWithPath: executablePath)
+            process.arguments = arguments
             process.terminationHandler = { proc in
                 if proc.terminationStatus == 0 {
                     continuation.resume()
@@ -332,7 +440,7 @@ public final class RimeSyncManager: @unchecked Sendable {
                         throwing: NSError(
                             domain: "RimeSyncManager",
                             code: Int(proc.terminationStatus),
-                            userInfo: [NSLocalizedDescriptionKey: "Squirrel --sync exited with status \(proc.terminationStatus)"]
+                            userInfo: [NSLocalizedDescriptionKey: "\(executablePath) \(arguments.joined(separator: " ")) exited with status \(proc.terminationStatus)"]
                         )
                     )
                 }
@@ -343,6 +451,17 @@ public final class RimeSyncManager: @unchecked Sendable {
                 continuation.resume(throwing: error)
             }
         }
+    }
+
+    private func runNativeSquirrelSyncAndWait(selfSyncDir: URL) async throws {
+        guard FileManager.default.isExecutableFile(atPath: Self.squirrelExecutablePath) else {
+            AppLogger.warning("Squirrel executable not found at \(Self.squirrelExecutablePath); skipping native Rime sync step.")
+            return
+        }
+
+        let beforeSnapshot = snapshotUserDbs(in: selfSyncDir)
+
+        try await runProcess(executablePath: Self.squirrelExecutablePath, arguments: ["--sync"])
 
         // Wait for async librime background sync flush to stabilize on disk (max 15s)
         var previousSnapshot = beforeSnapshot

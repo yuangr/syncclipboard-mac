@@ -19,6 +19,7 @@ public final class Preferences {
     private let rimeLastSyncSummaryKey = "rime_last_sync_summary"
     private let rimeUploadedHashesKey = "rime_uploaded_hashes"
     private let rimeRemoteCacheKey = "rime_remote_cache"
+    private let rimeAppliedDictVersionKey = "rime_applied_dict_version"
 
     public var serverUrl: String {
         get {
@@ -178,6 +179,11 @@ public final class Preferences {
     public var rimeRemoteCache: [String: String] {
         get { loadStringDict(forKey: rimeRemoteCacheKey) }
         set { saveStringDict(newValue, forKey: rimeRemoteCacheKey) }
+    }
+
+    public var rimeAppliedDictVersion: String {
+        get { userDefaults.string(forKey: rimeAppliedDictVersionKey) ?? "" }
+        set { userDefaults.set(newValue, forKey: rimeAppliedDictVersionKey) }
     }
 
     public var maskedRimeWebDavUrl: String {

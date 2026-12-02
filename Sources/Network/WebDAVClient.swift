@@ -142,6 +142,27 @@ public final class WebDAVClient: @unchecked Sendable {
         }
     }
 
+    public func downloadData(path: String, maxBytes: Int = 5 * 1024 * 1024) async throws -> Data {
+        guard let url = targetURL(for: path, isDirectory: false) else {
+            throw WebDAVError.invalidURL
+        }
+        let req = makeRequest(url: url, method: "GET")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw URLError(.badServerResponse)
+        }
+        if http.statusCode == 404 {
+            throw WebDAVError.notFound
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw WebDAVError.httpError(http.statusCode, "GET \(path)")
+        }
+        if data.count > maxBytes {
+            throw WebDAVError.httpError(413, "GET \(path) exceeds max size (\(data.count))")
+        }
+        return data
+    }
+
     public func download(path: String, to destinationURL: URL) async throws {
         guard let url = targetURL(for: path, isDirectory: false) else {
             throw WebDAVError.invalidURL

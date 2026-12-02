@@ -123,6 +123,33 @@ struct ProtocolTests {
         expect(parsedResources[1].name == "rime_ice.userdb.txt" && !parsedResources[1].isDirectory && parsedResources[1].contentLength == 102168, "Second child file metadata mismatch")
         print("✓ WebDAV PROPFIND XML parser tests passed")
 
+        // 8. Test RimeDictManifest JSON decoding & RimeStaticDictSafety protected path checks
+        let manifestJSON = """
+        {
+          "version": "20261202-927e1cf-55df734",
+          "sha256": "abc123",
+          "size": 12345,
+          "updatedAt": "2026-12-02T10:00:00Z",
+          "fileName": "rime-dicts.zip"
+        }
+        """.data(using: .utf8)!
+        if let decodedManifest = try? JSONDecoder().decode(RimeDictManifest.self, from: manifestJSON) {
+            expect(decodedManifest.version == "20261202-927e1cf-55df734", "Manifest version mismatch")
+            expect(decodedManifest.sha256 == "abc123", "Manifest sha256 mismatch")
+        } else {
+            expect(false, "Failed to decode RimeDictManifest JSON")
+        }
+        expect(RimeStaticDictSafety.isProtectedPath("installation.yaml"), "installation.yaml must be protected")
+        expect(RimeStaticDictSafety.isProtectedPath("default.custom.yaml"), "default.custom.yaml must be protected")
+        expect(RimeStaticDictSafety.isProtectedPath("rime_ice.custom.yaml"), "*.custom.yaml must be protected")
+        expect(RimeStaticDictSafety.isProtectedPath("sync/e033fa98/rime_ice.userdb.txt"), "sync/ must be protected")
+        expect(RimeStaticDictSafety.isProtectedPath("rime_ice.userdb/001.ldb"), "*.userdb/ must be protected")
+        expect(RimeStaticDictSafety.isProtectedPath("../escape.txt"), "Path traversal must be rejected")
+        expect(!RimeStaticDictSafety.isSafeArchiveEntryPath("/etc/passwd"), "Absolute path must be rejected")
+        expect(!RimeStaticDictSafety.isProtectedPath("cn_dicts/base.dict.yaml"), "cn_dicts must be allowed")
+        expect(!RimeStaticDictSafety.isProtectedPath("cn_dicts_frost/ext.dict.yaml"), "cn_dicts_frost must be allowed")
+        print("✓ RimeStaticDictSafety & RimeDictManifest tests passed")
+
         // Live checks are opt-in so the default test suite never reads user
         // credentials or contacts/mutates a real SyncClipboard installation.
         guard ProcessInfo.processInfo.environment["SYNC_CLIPBOARD_LIVE_TEST"] == "1" else {

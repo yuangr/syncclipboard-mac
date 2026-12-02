@@ -108,3 +108,80 @@ public enum RimeSyncSafety {
         return false
     }
 }
+
+public struct RimeDictManifest: Codable, Equatable, Sendable {
+    public let version: String
+    public let sha256: String
+    public let size: Int64?
+    public let updatedAt: String?
+    public let fileName: String?
+
+    public init(
+        version: String,
+        sha256: String,
+        size: Int64? = nil,
+        updatedAt: String? = nil,
+        fileName: String? = nil
+    ) {
+        self.version = version
+        self.sha256 = sha256
+        self.size = size
+        self.updatedAt = updatedAt
+        self.fileName = fileName
+    }
+}
+
+public enum RimeStaticDictSafety {
+    private static let protectedExactNames: Set<String> = [
+        "installation.yaml",
+        "user.yaml",
+        "default.custom.yaml",
+        "weasel.custom.yaml",
+        "squirrel.custom.yaml",
+        "custom_phrase.txt"
+    ]
+    private static let protectedTopDirs: Set<String> = ["sync", "build"]
+
+    public static func isSafeArchiveEntryPath(_ entryPath: String) -> Bool {
+        let trimmed = entryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.hasPrefix("/") || trimmed.hasPrefix("\\") {
+            return false
+        }
+        let norm = trimmed.replacingOccurrences(of: "\\", with: "/")
+        if norm.count >= 2 {
+            let second = norm[norm.index(after: norm.startIndex)]
+            if second == ":" && norm.first?.isLetter == true {
+                return false
+            }
+        }
+        let parts = norm.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        for p in parts where p.isEmpty || p == "." || p == ".." {
+            return false
+        }
+        return true
+    }
+
+    public static func isProtectedPath(_ relativePath: String) -> Bool {
+        guard isSafeArchiveEntryPath(relativePath) else {
+            return true
+        }
+        let norm = relativePath
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\", with: "/")
+        let parts = norm.split(separator: "/").map(String.init)
+        guard let first = parts.first?.lowercased(),
+              let leaf = parts.last?.lowercased() else {
+            return true
+        }
+        if first.hasPrefix(".") || protectedTopDirs.contains(first) || first.hasSuffix(".userdb") {
+            return true
+        }
+        if protectedExactNames.contains(leaf) {
+            return true
+        }
+        if leaf.hasSuffix(".custom.yaml") || leaf.hasSuffix(".userdb.txt") {
+            return true
+        }
+        return false
+    }
+}
