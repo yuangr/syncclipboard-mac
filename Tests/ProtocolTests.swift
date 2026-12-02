@@ -66,6 +66,63 @@ struct ProtocolTests {
         )
         print("✓ PasteboardFilter file-reference filtering tests passed")
 
+        // 5. Test Rime installation.yaml parsing
+        let sampleInstallYAML = """
+        distribution_code_name: "fcitx-rime"
+        distribution_name: Rime
+        installation_id: "e033fa98-667f-414a-b35d-77622e61e07d" # phone id
+        sync_dir: '/Users/yuangr/RimeSync'
+        rime_version: 1.16.1
+        """
+        let parsedInstall = RimeInstallationConfig.parse(sampleInstallYAML)
+        expect(parsedInstall?.installationId == "e033fa98-667f-414a-b35d-77622e61e07d", "Rime installation_id mismatch")
+        expect(parsedInstall?.syncDir == "/Users/yuangr/RimeSync", "Rime sync_dir mismatch")
+        print("✓ RimeInstallationConfig parser test passed")
+
+        // 6. Test RimeSyncSafety validation and anti-regression guards
+        let validDbData = "# Rime user dictionary\n#@/db_name\trime_ice\n".data(using: .utf8)!
+        let invalidDbData = "<html>404 Not Found</html>".data(using: .utf8)!
+        expect(RimeSyncSafety.isValidUserDbText(validDbData), "Valid userdb header should pass")
+        expect(!RimeSyncSafety.isValidUserDbText(invalidDbData), "HTML error page must fail userdb validation")
+        expect(!RimeSyncSafety.isValidUserDbText(Data()), "Empty data must fail userdb validation")
+        expect(RimeSyncSafety.shouldBlockRegressionUpload(localSize: 2048, remoteSize: 102400), "Shrunken local db must be blocked")
+        expect(!RimeSyncSafety.shouldBlockRegressionUpload(localSize: 90000, remoteSize: 102400), "Normal local db update should be allowed")
+        expect(RimeSyncSafety.shouldRecoverRemoteSelfFile(localSize: nil, remoteSize: 50000, hasUploadedBaseline: false), "Missing local self file should trigger recovery")
+        expect(RimeSyncSafety.shouldRecoverRemoteSelfFile(localSize: 1024, remoteSize: 50000, hasUploadedBaseline: false), "Fresh shrunken self file should trigger recovery")
+        expect(!RimeSyncSafety.shouldRecoverRemoteSelfFile(localSize: 40000, remoteSize: 50000, hasUploadedBaseline: true), "Normal existing baseline should not trigger recovery")
+        print("✓ RimeSyncSafety anti-regression tests passed")
+
+        // 7. Test WebDAV PROPFIND XML parsing across namespace styles
+        let propfindXML = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <D:multistatus xmlns:D="DAV:">
+          <D:response>
+            <D:href>/RimeSync/</D:href>
+            <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+          </D:response>
+          <D:response>
+            <D:href>/RimeSync/mac-squirrel/</D:href>
+            <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+          </D:response>
+          <D:response>
+            <D:href>/RimeSync/rime_ice.userdb.txt</D:href>
+            <D:propstat>
+              <D:prop>
+                <D:resourcetype/>
+                <D:getcontentlength>102168</D:getcontentlength>
+                <D:getetag>"abc-123"</D:getetag>
+                <D:getlastmodified>Wed, 02 Dec 2026 07:00:00 GMT</D:getlastmodified>
+              </D:prop>
+            </D:propstat>
+          </D:response>
+        </D:multistatus>
+        """.data(using: .utf8)!
+        let parsedResources = WebDAVClient.parsePropfindXML(propfindXML, baseURL: URL(string: "https://nas.example.com:5006/RimeSync/")!)
+        expect(parsedResources.count == 2, "Expected 2 child WebDAV resources, got \(parsedResources.count)")
+        expect(parsedResources[0].name == "mac-squirrel" && parsedResources[0].isDirectory, "First child should be mac-squirrel directory")
+        expect(parsedResources[1].name == "rime_ice.userdb.txt" && !parsedResources[1].isDirectory && parsedResources[1].contentLength == 102168, "Second child file metadata mismatch")
+        print("✓ WebDAV PROPFIND XML parser tests passed")
+
         // Live checks are opt-in so the default test suite never reads user
         // credentials or contacts/mutates a real SyncClipboard installation.
         guard ProcessInfo.processInfo.environment["SYNC_CLIPBOARD_LIVE_TEST"] == "1" else {

@@ -9,10 +9,12 @@ swiftc -warnings-as-errors \
   -module-cache-path "$TEST_BUILD_DIR/module-cache" \
   "$DIR/Sources/Core/Models.swift" \
   "$DIR/Sources/Core/PasteboardFilter.swift" \
+  "$DIR/Sources/Core/RimeSyncHelpers.swift" \
   "$DIR/Sources/Media/HashHelper.swift" \
   "$DIR/Sources/Storage/KeychainHelper.swift" \
   "$DIR/Sources/Storage/Preferences.swift" \
   "$DIR/Sources/Network/SyncHTTPClient.swift" \
+  "$DIR/Sources/Network/WebDAVClient.swift" \
   "$DIR/Tests/ProtocolTests.swift" \
   -o "$TEST_BUILD_DIR/ProtocolTests"
 

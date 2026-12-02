@@ -19,15 +19,18 @@ swiftc -O \
   -target "${ARCH}-apple-macos13.0" \
   "$DIR/Sources/Core/Models.swift" \
   "$DIR/Sources/Core/PasteboardFilter.swift" \
+  "$DIR/Sources/Core/RimeSyncHelpers.swift" \
   "$DIR/Sources/Media/HashHelper.swift" \
   "$DIR/Sources/Media/ImageProcessor.swift" \
   "$DIR/Sources/Storage/AppLogger.swift" \
   "$DIR/Sources/Storage/KeychainHelper.swift" \
   "$DIR/Sources/Storage/Preferences.swift" \
   "$DIR/Sources/Network/SyncHTTPClient.swift" \
+  "$DIR/Sources/Network/WebDAVClient.swift" \
   "$DIR/Sources/Network/SignalRService.swift" \
   "$DIR/Sources/Network/FallbackPoller.swift" \
   "$DIR/Sources/Core/SyncCoordinator.swift" \
+  "$DIR/Sources/Core/RimeSyncManager.swift" \
   "$DIR/Sources/Core/ClipboardMonitor.swift" \
   "$DIR/Sources/App/MenuBarController.swift" \
   "$DIR/Sources/App/AppDelegate.swift" \

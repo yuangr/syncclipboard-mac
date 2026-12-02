@@ -11,6 +11,14 @@ public final class Preferences {
     private let syncEnabledKey = "sync_enabled"
     private let maxFileBytesKey = "max_file_bytes"
     private let pollIntervalSecondsKey = "poll_interval_seconds"
+    private let rimeSyncEnabledKey = "rime_sync_enabled"
+    private let rimeWebDavUrlKey = "rime_webdav_url"
+    private let rimeWebDavUsernameKey = "rime_webdav_username"
+    private let rimeSyncIntervalHoursKey = "rime_sync_interval_hours"
+    private let rimeLastSyncTimestampKey = "rime_last_sync_timestamp"
+    private let rimeLastSyncSummaryKey = "rime_last_sync_summary"
+    private let rimeUploadedHashesKey = "rime_uploaded_hashes"
+    private let rimeRemoteCacheKey = "rime_remote_cache"
 
     public var serverUrl: String {
         get {
@@ -75,6 +83,119 @@ public final class Preferences {
         }
         set {
             userDefaults.set(newValue, forKey: pollIntervalSecondsKey)
+        }
+    }
+
+    // MARK: - Rime WebDAV Sync Preferences
+
+    public var rimeSyncEnabled: Bool {
+        get {
+            userDefaults.bool(forKey: rimeSyncEnabledKey)
+        }
+        set {
+            userDefaults.set(newValue, forKey: rimeSyncEnabledKey)
+        }
+    }
+
+    public var rimeWebDavUrl: String {
+        get {
+            userDefaults.string(forKey: rimeWebDavUrlKey) ?? ""
+        }
+        set {
+            var url = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            while url.hasSuffix("/") {
+                url.removeLast()
+            }
+            userDefaults.set(url, forKey: rimeWebDavUrlKey)
+        }
+    }
+
+    public var rimeWebDavUsername: String {
+        get {
+            userDefaults.string(forKey: rimeWebDavUsernameKey) ?? ""
+        }
+        set {
+            userDefaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: rimeWebDavUsernameKey)
+        }
+    }
+
+    public var rimeWebDavPassword: String {
+        get {
+            let account = rimeKeychainAccount
+            guard !account.isEmpty, let pw = KeychainHelper.getPassword(for: account) else {
+                return ""
+            }
+            return pw
+        }
+        set {
+            let account = rimeKeychainAccount
+            guard !account.isEmpty else { return }
+            KeychainHelper.savePassword(newValue, for: account)
+        }
+    }
+
+    private var rimeKeychainAccount: String {
+        let user = rimeWebDavUsername
+        guard !user.isEmpty else { return "" }
+        return "rime_webdav:\(user)"
+    }
+
+    public var rimeSyncIntervalHours: Int {
+        get {
+            if userDefaults.object(forKey: rimeSyncIntervalHoursKey) == nil {
+                return 24
+            }
+            return userDefaults.integer(forKey: rimeSyncIntervalHoursKey)
+        }
+        set {
+            userDefaults.set(newValue, forKey: rimeSyncIntervalHoursKey)
+        }
+    }
+
+    public var rimeLastSyncTimestamp: TimeInterval {
+        get {
+            userDefaults.double(forKey: rimeLastSyncTimestampKey)
+        }
+        set {
+            userDefaults.set(newValue, forKey: rimeLastSyncTimestampKey)
+        }
+    }
+
+    public var rimeLastSyncSummary: String {
+        get {
+            userDefaults.string(forKey: rimeLastSyncSummaryKey) ?? "未同步"
+        }
+        set {
+            userDefaults.set(newValue, forKey: rimeLastSyncSummaryKey)
+        }
+    }
+
+    public var rimeUploadedHashes: [String: String] {
+        get { loadStringDict(forKey: rimeUploadedHashesKey) }
+        set { saveStringDict(newValue, forKey: rimeUploadedHashesKey) }
+    }
+
+    public var rimeRemoteCache: [String: String] {
+        get { loadStringDict(forKey: rimeRemoteCacheKey) }
+        set { saveStringDict(newValue, forKey: rimeRemoteCacheKey) }
+    }
+
+    public var maskedRimeWebDavUrl: String {
+        guard let url = URL(string: rimeWebDavUrl), let host = url.host else { return "invalid-url" }
+        return "\(url.scheme ?? "https")://\(host):\(url.port.map { String($0) } ?? "")"
+    }
+
+    private func loadStringDict(forKey key: String) -> [String: String] {
+        guard let data = userDefaults.data(forKey: key),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
+            return [:]
+        }
+        return dict
+    }
+
+    private func saveStringDict(_ dict: [String: String], forKey key: String) {
+        if let data = try? JSONSerialization.data(withJSONObject: dict) {
+            userDefaults.set(data, forKey: key)
         }
     }
 

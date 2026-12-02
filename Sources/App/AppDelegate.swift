@@ -22,11 +22,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // 3. Start Local Clipboard Monitoring (500ms checkCount)
         ClipboardMonitor.shared.start()
 
+        // 4. Start Rime WebDAV Sync Scheduler
+        RimeSyncManager.shared.start()
+
         AppLogger.info("SyncClipboard macOS Native client initialized successfully.")
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
         AppLogger.info("SyncClipboard macOS Native client terminating...")
+        RimeSyncManager.shared.stop()
         ClipboardMonitor.shared.stop()
         SignalRService.shared.stop()
         FallbackPoller.shared.stop()
